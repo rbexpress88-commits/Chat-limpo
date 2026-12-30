@@ -2,13 +2,23 @@
 // As mensagens ficam só na memória: reiniciar o servidor apaga tudo.
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto');
 
-const { USUARIO1, SENHA1, USUARIO2, SENHA2 } = process.env;
-if (!USUARIO1 || !SENHA1 || !USUARIO2 || !SENHA2) {
-  console.error('Defina USUARIO1, SENHA1, USUARIO2 e SENHA2.'); process.exit(1);
+// Aceita nomes com acento, minúsculas ou espaços (ex.: "Usuário 1").
+const limpo = s => s.normalize('NFD').replace(/[^a-z0-9]/gi, '').toUpperCase();
+const NOMES = ['USUARIO1', 'SENHA1', 'USUARIO2', 'SENHA2'], conf = {};
+for (const [k, v] of Object.entries(process.env)) {
+  const n = limpo(k);
+  if (NOMES.includes(n) && v.trim() && (!conf[n] || k === n)) conf[n] = v.trim();
 }
+const { USUARIO1, SENHA1, USUARIO2, SENHA2 } = conf;
 const norm = s => String(s).trim().toLowerCase();
-if (norm(USUARIO1) === norm(USUARIO2)) { console.error('Os dois usuários precisam ser diferentes.'); process.exit(1); }
-if (SENHA1.length < 8 || SENHA2.length < 8) { console.error('Use senhas com pelo menos 8 caracteres.'); process.exit(1); }
+const erros = NOMES.filter(n => !conf[n]).map(n => `Falta preencher ${n}.`);
+for (const n of ['SENHA1', 'SENHA2']) if (conf[n] && conf[n].length < 8) erros.push(`${n} é curta: use pelo menos 8 caracteres.`);
+if (USUARIO1 && USUARIO2 && norm(USUARIO1) === norm(USUARIO2)) erros.push('USUARIO1 e USUARIO2 precisam ser diferentes.');
+if (erros.length) {
+  console.error('CONFIGURAÇÃO INCOMPLETA:\n- ' + erros.join('\n- '));
+  process.exitCode = 1;
+  return;
+}
 
 const key = crypto.randomBytes(32);
 const hash = s => crypto.createHmac('sha256', key).update(String(s)).digest();
@@ -71,7 +81,7 @@ async function handle(req, res) {
     falhas = falhas.filter(t => t > now - JANELA);
     if (falhas.length >= MAX_FALHAS) return json(res, 429, { erro: 'Muitas tentativas. Aguarde alguns minutos.' });
     const u = users.get(norm(b.usuario));
-    const ok = crypto.timingSafeEqual(hash(b.senha), u ? u.pass : key);
+    const ok = crypto.timingSafeEqual(hash(String(b.senha).trim()), u ? u.pass : key);
     if (!u || !ok) { falhas.push(now); return json(res, 401, { erro: 'Usuário ou senha incorretos.' }); }
     const t = crypto.randomBytes(32).toString('hex');
     for (const [k, s] of sessions) if (s.exp < now) sessions.delete(k);
