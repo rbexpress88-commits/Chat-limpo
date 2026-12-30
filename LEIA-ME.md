@@ -18,4 +18,5 @@ Depois abra http://localhost:3000
 ## Privacidade
 - Não pede nome, e-mail ou telefone, e o código não registra IP.
 - Mensagens ficam só na memória (últimas 500). Reiniciar o servidor apaga tudo.
+- Fotos também ficam só na memória (últimas 40) e são enviadas sem localização nem outros dados escondidos.
 - A hospedagem pode registrar IPs, e quem controla o servidor pode, tecnicamente, acessar as mensagens. Não há criptografia de ponta a ponta.

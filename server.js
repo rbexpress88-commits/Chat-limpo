@@ -33,6 +33,8 @@ const DIA = 864e5, MAX_MSGS = 500, JANELA = 6e5, MAX_FALHAS = 30;
 const sessions = new Map(); // token -> { id, exp }
 const streams = new Set();  // { id, token, res }
 let messages = [], seq = 0, falhas = [];
+const fotos = new Map(); // id -> Buffer (JPEG), só na memória
+const MAX_FOTO = 3e6, MAX_FOTOS = 40; // no máximo ~120 MB
 
 const page = fs.readFileSync(path.join(__dirname, 'index.html'));
 const json = (res, code, body, headers = {}) => {
@@ -42,7 +44,7 @@ const json = (res, code, body, headers = {}) => {
 const send = (s, type, data) => s.res.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
 const online = id => [...streams].some(s => s.id === id);
 const presence = () => { for (const s of streams) send(s, 'presenca', { online: online(3 - s.id) }); };
-const view = (m, id) => ({ n: m.n, texto: m.texto, hora: m.hora, minha: m.de === id });
+const view = (m, id) => ({ n: m.n, texto: m.texto, foto: m.foto, hora: m.hora, minha: m.de === id });
 
 function token(req) {
   const m = /(?:^|;\s*)sid=([a-f0-9]{64})/.exec(req.headers.cookie || '');
@@ -54,16 +56,25 @@ function auth(req) {
   if (s.exp < Date.now()) { sessions.delete(t); return null; }
   return { id: s.id, t };
 }
-function body(req) {
+// Devolve null se o conteúdo passar do limite.
+function raw(req, max) {
   return new Promise((ok, no) => {
-    const parts = []; let size = 0;
-    req.on('data', c => { size += c.length; if (size <= 20000) parts.push(c); });
-    req.on('end', () => {
-      if (size > 20000) return no(new Error('grande'));
-      try { const v = JSON.parse(Buffer.concat(parts).toString() || '{}'); ok(v && typeof v === 'object' ? v : {}); } catch (e) { no(e); }
-    });
+    let parts = [], size = 0;
+    req.on('data', c => { size += c.length; if (size <= max) parts.push(c); else parts = []; });
+    req.on('end', () => ok(size > max ? null : Buffer.concat(parts)));
     req.on('error', no);
   });
+}
+async function body(req) {
+  const b = await raw(req, 20000);
+  if (!b) throw new Error('grande');
+  const v = JSON.parse(b.toString() || '{}');
+  return v && typeof v === 'object' ? v : {};
+}
+function publicar(m) {
+  messages.push(m);
+  if (messages.length > MAX_MSGS) fotos.delete(messages.shift().foto);
+  for (const s of streams) send(s, 'mensagem', view(m, s.id));
 }
 
 async function handle(req, res) {
@@ -71,14 +82,14 @@ async function handle(req, res) {
   res.setHeader('Referrer-Policy', 'no-referrer');
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('X-Robots-Tag', 'noindex, nofollow');
-  res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
+  res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' blob:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
   const url = req.url.split('?')[0];
 
   if (req.method === 'GET' && url === '/') {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end(page);
   }
-  // Exigir JSON impede que outro site envie ações em nome do usuário.
-  if (req.method === 'POST' && !/^application\/json/.test(req.headers['content-type'] || '')) return json(res, 415, { erro: 'Formato inválido.' });
+  // Exigir JSON (ou JPEG) impede que outro site envie ações em nome do usuário.
+  if (req.method === 'POST' && !(url === '/foto' ? /^image\/jpeg$/ : /^application\/json/).test(req.headers['content-type'] || '')) return json(res, 415, { erro: 'Formato inválido.' });
   const https = req.headers['x-forwarded-proto'] === 'https' ? '; Secure' : '';
 
   if (req.method === 'POST' && url === '/entrar') {
@@ -110,13 +121,27 @@ async function handle(req, res) {
     const b = await body(req);
     const texto = typeof b.texto === 'string' ? b.texto.trim() : '';
     if (!texto || texto.length > 4000) return json(res, 400, { erro: 'A mensagem deve ter de 1 a 4000 caracteres.' });
-    const m = { n: ++seq, de: me.id, texto, hora: Date.now() };
-    messages.push(m); if (messages.length > MAX_MSGS) messages.shift();
-    for (const s of streams) send(s, 'mensagem', view(m, s.id));
+    publicar({ n: ++seq, de: me.id, texto, hora: Date.now() });
     return json(res, 200, { ok: true });
   }
+  if (req.method === 'POST' && url === '/foto') {
+    const b = await raw(req, MAX_FOTO);
+    if (!b) return json(res, 413, { erro: 'Foto grande demais.' });
+    if (b.length < 4 || b[0] !== 0xff || b[1] !== 0xd8 || b[2] !== 0xff) return json(res, 400, { erro: 'Este arquivo não é uma foto válida.' });
+    const foto = crypto.randomBytes(16).toString('hex');
+    fotos.set(foto, b);
+    if (fotos.size > MAX_FOTOS) fotos.delete(fotos.keys().next().value);
+    publicar({ n: ++seq, de: me.id, texto: '', foto, hora: Date.now() });
+    return json(res, 200, { ok: true });
+  }
+  if (req.method === 'GET' && url.startsWith('/foto/')) {
+    const b = fotos.get(url.slice(6));
+    if (!b) return json(res, 404, { erro: 'Foto não disponível.' });
+    res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': b.length });
+    return res.end(b);
+  }
   if (req.method === 'POST' && url === '/apagar') {
-    messages = [];
+    messages = []; fotos.clear();
     for (const s of streams) send(s, 'historico', []);
     return json(res, 200, { ok: true });
   }

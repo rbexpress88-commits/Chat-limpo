@@ -23,6 +23,8 @@ header{display:flex;gap:8px;align-items:center;padding:10px 14px;border-bottom:1
 .m{max-width:80%;align-self:flex-start;background:var(--card);border:1px solid var(--ln);border-radius:14px;padding:8px 12px;white-space:pre-wrap;overflow-wrap:anywhere}
 .m.eu{align-self:flex-end;background:var(--ac);border-color:var(--ac);color:var(--on)}
 .m time{display:block;font-size:12px;text-align:right;opacity:.85}
+.m img{display:block;max-width:100%;max-height:320px;min-width:120px;min-height:80px;border-radius:8px;margin:2px 0 4px}
+#ft{padding:10px 12px}
 #vz{margin:auto;color:var(--mut);text-align:center}
 #chat .er{padding:0 14px}
 #env{display:flex;gap:8px;padding:0 14px max(14px,env(safe-area-inset-bottom));align-items:flex-end}
@@ -34,14 +36,16 @@ textarea{resize:none;max-height:140px;min-height:46px}
 <button class="p">Entrar</button><p class="er" id="el" role="alert"></p></form></main>
 <main id="chat" hidden><header><span id="st" role="status"></span><button id="ap">Apagar tudo</button><button id="sa">Sair</button></header>
 <div id="ms" aria-live="polite"></div><p class="er" id="ec" role="alert"></p>
-<form id="env"><textarea id="t" rows="1" maxlength="4000" placeholder="Mensagem" aria-label="Mensagem"></textarea><button class="p">Enviar</button></form></main>
+<form id="env"><input id="fi" type="file" accept="image/*" hidden><button type="button" id="ft">Foto</button><textarea id="t" rows="1" maxlength="4000" placeholder="Mensagem" aria-label="Mensagem"></textarea><button class="p">Enviar</button></form></main>
 <script>
 const $=i=>document.getElementById(i);let es;
-async function post(u,b={}){let r;try{r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)})}catch{throw Error('Sem conexão. Tente de novo.')}
+async function post(u,b={}){let r;const f=b instanceof Blob;try{r=await fetch(u,{method:'POST',headers:{'Content-Type':f?'image/jpeg':'application/json'},body:f?b:JSON.stringify(b)})}catch{throw Error('Sem conexão. Tente de novo.')}
  if(!r.ok){const d=await r.json().catch(()=>({}));if(r.status===401&&u!=='/entrar')login(d.erro);throw Error(d.erro||'Algo deu errado. Tente de novo.')}}
 function login(msg=''){es&&es.close();es=null;$('ms').replaceChildren();$('chat').hidden=true;$('login').hidden=false;$('el').textContent=msg}
 function vazio(){const p=document.createElement('p');p.id='vz';p.textContent='Nenhuma mensagem ainda.';$('ms').replaceChildren(p)}
 function add(m){$('vz')?.remove();const d=document.createElement('div');d.className='m'+(m.minha?' eu':'');d.textContent=m.texto;
+ if(m.foto){const a=document.createElement('a'),i=document.createElement('img');a.href=i.src='/foto/'+m.foto;a.target='_blank';a.rel='noopener';i.alt='Foto';
+  i.onload=()=>{const b=$('ms');if(b.scrollHeight-b.scrollTop-b.clientHeight<450)b.scrollTop=b.scrollHeight};i.onerror=()=>a.replaceWith('Foto não disponível mais');a.append(i);d.append(a)}
  const h=document.createElement('time');h.textContent=new Date(m.hora).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});d.append(h);
  const b=$('ms'),fim=b.scrollHeight-b.scrollTop-b.clientHeight<120;b.append(d);if(fim||m.minha)b.scrollTop=b.scrollHeight}
 function abrir(){es&&es.close();const e=es=new EventSource('/eventos');
@@ -53,6 +57,14 @@ async function checar(){try{const c=new AbortController(),r=await fetch('/evento
 $('fl').onsubmit=async e=>{e.preventDefault();$('el').textContent='';try{await post('/entrar',{usuario:$('u').value,senha:$('s').value});$('s').value='';abrir()}catch(x){$('el').textContent=x.message}};
 let env=false;$('env').onsubmit=async e=>{e.preventDefault();const v=$('t').value;if(!v.trim()||env)return;env=true;$('ec').textContent='';
  try{await post('/mensagem',{texto:v});if($('t').value===v)$('t').value='';alt()}catch(x){$('ec').textContent=x.message}finally{env=false}$('t').focus()};
+// Redesenha a foto antes de enviar: diminui o tamanho e remove localização e outros dados escondidos.
+async function preparar(f){const u=URL.createObjectURL(f);try{const i=new Image();i.src=u;await i.decode();
+ const k=Math.min(1,1600/Math.max(i.naturalWidth,i.naturalHeight)),c=document.createElement('canvas');c.width=Math.max(1,Math.round(i.naturalWidth*k));c.height=Math.max(1,Math.round(i.naturalHeight*k));
+ const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);x.drawImage(i,0,0,c.width,c.height);
+ const b=await new Promise(r=>c.toBlob(r,'image/jpeg',.8));if(!b)throw 0;return b}catch{throw Error('Não consegui abrir essa foto. Tente outra.')}finally{URL.revokeObjectURL(u)}}
+$('ft').onclick=()=>$('fi').click();
+$('fi').onchange=async()=>{const f=$('fi').files[0];$('fi').value='';if(!f)return;$('ec').textContent='';$('ft').disabled=true;$('ft').textContent='Enviando…';
+ try{await post('/foto',await preparar(f))}catch(x){$('ec').textContent=x.message}finally{$('ft').disabled=false;$('ft').textContent='Foto'}};
 function alt(){const t=$('t');t.style.height='auto';t.style.height=t.scrollHeight+2+'px'}$('t').oninput=alt;
 $('t').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&matchMedia('(pointer:fine)').matches){e.preventDefault();$('env').requestSubmit()}};
 $('ap').onclick=async()=>{if(confirm('Apagar todas as mensagens para as duas pessoas?'))try{await post('/apagar')}catch(x){$('ec').textContent=x.message}};
