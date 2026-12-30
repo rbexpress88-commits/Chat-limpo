@@ -1,0 +1,17 @@
+services:
+  - type: web
+    name: chat-privado
+    runtime: node
+    plan: free
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /
+    envVars:
+      - key: USUARIO1
+        sync: false
+      - key: SENHA1
+        sync: false
+      - key: USUARIO2
+        sync: false
+      - key: SENHA2
+        sync: false

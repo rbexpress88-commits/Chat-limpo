@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
+<title>Conversa</title>
+<style>
+:root{color-scheme:light dark;--bg:#f3f5f4;--card:#fff;--tx:#17211d;--mut:#5c6b65;--ln:#d5ddd9;--ac:#17694d;--on:#fff;--er:#b3261e}
+@media(prefers-color-scheme:dark){:root{--bg:#111715;--card:#1c2421;--tx:#e8eeeb;--mut:#9babA4;--ln:#33403b;--ac:#1f7d5d;--er:#ff9b93}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;height:100dvh;background:var(--bg);color:var(--tx);font:16px/1.45 system-ui,sans-serif}
+button,input,textarea{font:inherit;color:inherit}
+button{cursor:pointer;border-radius:10px;border:1px solid var(--ln);background:none;padding:10px 14px;min-height:44px}
+button.p{background:var(--ac);border-color:var(--ac);color:var(--on);font-weight:600}
+input,textarea{width:100%;background:var(--card);border:1px solid var(--ln);border-radius:10px;padding:10px 12px}
+:focus-visible{outline:2px solid var(--ac);outline-offset:2px}
+#login{height:100%;display:grid;place-items:center;padding:20px}
+#login form{width:100%;max-width:340px;display:grid;gap:14px}
+h1{font-size:24px;margin:0 0 6px}label{display:grid;gap:5px;font-size:14px}label input{font-size:16px}
+.er{color:var(--er);font-size:14px;margin:0;min-height:20px}
+#chat{height:100%;max-width:760px;margin:auto;display:flex;flex-direction:column}
+header{display:flex;gap:8px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--ln)}
+#st{flex:1;font-size:14px;color:var(--mut)}header button{font-size:14px;padding:6px 12px}
+#ms{flex:1;overflow-y:auto;padding:16px 14px;display:flex;flex-direction:column;gap:8px}
+.m{max-width:80%;align-self:flex-start;background:var(--card);border:1px solid var(--ln);border-radius:14px;padding:8px 12px;white-space:pre-wrap;overflow-wrap:anywhere}
+.m.eu{align-self:flex-end;background:var(--ac);border-color:var(--ac);color:var(--on)}
+.m time{display:block;font-size:12px;text-align:right;opacity:.85}
+#vz{margin:auto;color:var(--mut);text-align:center}
+#chat .er{padding:0 14px}
+#env{display:flex;gap:8px;padding:0 14px max(14px,env(safe-area-inset-bottom));align-items:flex-end}
+textarea{resize:none;max-height:140px;min-height:46px}
+</style></head><body>
+<main id="login" hidden><form id="fl"><h1>Entrar na conversa</h1>
+<label>Usuário<input id="u" autocomplete="username" autocapitalize="none" required></label>
+<label>Senha<input id="s" type="password" autocomplete="current-password" required></label>
+<button class="p">Entrar</button><p class="er" id="el" role="alert"></p></form></main>
+<main id="chat" hidden><header><span id="st" role="status"></span><button id="ap">Apagar tudo</button><button id="sa">Sair</button></header>
+<div id="ms" aria-live="polite"></div><p class="er" id="ec" role="alert"></p>
+<form id="env"><textarea id="t" rows="1" maxlength="4000" placeholder="Mensagem" aria-label="Mensagem"></textarea><button class="p">Enviar</button></form></main>
+<script>
+const $=i=>document.getElementById(i);let es;
+async function post(u,b={}){let r;try{r=await fetch(u,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(b)})}catch{throw Error('Sem conexão. Tente de novo.')}
+ if(!r.ok){const d=await r.json().catch(()=>({}));if(r.status===401&&u!=='/entrar')login(d.erro);throw Error(d.erro||'Algo deu errado. Tente de novo.')}}
+function login(msg=''){es&&es.close();es=null;$('ms').replaceChildren();$('chat').hidden=true;$('login').hidden=false;$('el').textContent=msg}
+function vazio(){const p=document.createElement('p');p.id='vz';p.textContent='Nenhuma mensagem ainda.';$('ms').replaceChildren(p)}
+function add(m){$('vz')?.remove();const d=document.createElement('div');d.className='m'+(m.minha?' eu':'');d.textContent=m.texto;
+ const h=document.createElement('time');h.textContent=new Date(m.hora).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});d.append(h);
+ const b=$('ms'),fim=b.scrollHeight-b.scrollTop-b.clientHeight<120;b.append(d);if(fim||m.minha)b.scrollTop=b.scrollHeight}
+function abrir(){es&&es.close();const e=es=new EventSource('/eventos');
+ e.addEventListener('historico',v=>{$('login').hidden=true;$('chat').hidden=false;vazio();JSON.parse(v.data).forEach(add);$('ms').scrollTop=$('ms').scrollHeight});
+ e.addEventListener('mensagem',v=>add(JSON.parse(v.data)));
+ e.addEventListener('presenca',v=>$('st').textContent=JSON.parse(v.data).online?'A outra pessoa está online':'A outra pessoa está offline');
+ e.onerror=()=>{if(es!==e)return;if(e.readyState===2){if($('chat').hidden)login();else{$('st').textContent='Reconectando…';checar()}}else $('st').textContent='Reconectando…'}}
+async function checar(){try{const c=new AbortController(),r=await fetch('/eventos',{signal:c.signal});c.abort();if(r.status===401)return login('Entre novamente.')}catch{}setTimeout(()=>{if(!$('chat').hidden)abrir()},3000)}
+$('fl').onsubmit=async e=>{e.preventDefault();$('el').textContent='';try{await post('/entrar',{usuario:$('u').value,senha:$('s').value});$('s').value='';abrir()}catch(x){$('el').textContent=x.message}};
+let env=false;$('env').onsubmit=async e=>{e.preventDefault();const v=$('t').value;if(!v.trim()||env)return;env=true;$('ec').textContent='';
+ try{await post('/mensagem',{texto:v});if($('t').value===v)$('t').value='';alt()}catch(x){$('ec').textContent=x.message}finally{env=false}$('t').focus()};
+function alt(){const t=$('t');t.style.height='auto';t.style.height=t.scrollHeight+2+'px'}$('t').oninput=alt;
+$('t').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&matchMedia('(pointer:fine)').matches){e.preventDefault();$('env').requestSubmit()}};
+$('ap').onclick=async()=>{if(confirm('Apagar todas as mensagens para as duas pessoas?'))try{await post('/apagar')}catch(x){$('ec').textContent=x.message}};
+$('sa').onclick=async()=>{try{await post('/sair');login()}catch(x){$('ec').textContent=x.message}};
+abrir();
+</script></body></html>
