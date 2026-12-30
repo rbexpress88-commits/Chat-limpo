@@ -16,7 +16,12 @@ for (const n of ['SENHA1', 'SENHA2']) if (conf[n] && conf[n].length < 8) erros.p
 if (USUARIO1 && USUARIO2 && norm(USUARIO1) === norm(USUARIO2)) erros.push('USUARIO1 e USUARIO2 precisam ser diferentes.');
 if (erros.length) {
   console.error('CONFIGURAÇÃO INCOMPLETA:\n- ' + erros.join('\n- '));
-  process.exitCode = 1;
+  // Mostra o que falta no próprio link (nunca os valores) em vez de derrubar o servidor.
+  const aviso = `<!DOCTYPE html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Falta configurar</title><body style="font:18px/1.5 system-ui,sans-serif;max-width:32em;margin:40px auto;padding:0 20px"><h1 style="font-size:24px">Falta pouco</h1><p>Corrija isto em Environment, no Render:</p><ul>${erros.map(e => `<li>${e}</li>`).join('')}</ul><p>Depois toque em <b>Save, rebuild, and deploy</b> e abra este link de novo.</p></body></html>`;
+  http.createServer((req, res) => {
+    res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' });
+    res.end(aviso);
+  }).listen(process.env.PORT || 3000);
   return;
 }
 
