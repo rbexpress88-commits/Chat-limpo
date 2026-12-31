@@ -1,12 +1,17 @@
-// Chat privado para duas pessoas. Sem banco de dados.
-// As mensagens ficam só na memória: reiniciar o servidor apaga tudo.
+// Chat privado para duas pessoas. Mensagens e fotos somem depois de 24 horas.
+// Com DATABASE_URL, ficam cifradas no banco; sem ela, só na memória (reiniciar apaga tudo).
 const http = require('http'), fs = require('fs'), path = require('path'), crypto = require('crypto'), webpush = require('web-push');
 
 // Aceita nomes com acento, minúsculas ou espaços (ex.: "Usuário 1").
 const limpo = s => s.normalize('NFD').replace(/[^a-z0-9]/gi, '').toUpperCase();
 const NOMES = ['USUARIO1', 'SENHA1', 'USUARIO2', 'SENHA2'], conf = {};
+let enderecoBanco = '', temBanco = false;
 for (const [k, v] of Object.entries(process.env)) {
   const n = limpo(k);
+  if (n === 'DATABASEURL' && v.trim()) {
+    temBanco = true;
+    enderecoBanco = (/postgres(?:ql)?:\/\/[^\s'"]+/.exec(v) || [''])[0]; // aceita também o comando "psql '...'"
+  }
   if (NOMES.includes(n) && v.trim() && (!conf[n] || k === n)) conf[n] = v.trim();
 }
 const { USUARIO1, SENHA1, USUARIO2, SENHA2 } = conf;
@@ -14,6 +19,7 @@ const norm = s => String(s).trim().toLowerCase();
 const erros = NOMES.filter(n => !conf[n]).map(n => `Falta preencher ${n}.`);
 for (const n of ['SENHA1', 'SENHA2']) if (conf[n] && conf[n].length < 8) erros.push(`${n} é curta: use pelo menos 8 caracteres.`);
 if (USUARIO1 && USUARIO2 && norm(USUARIO1) === norm(USUARIO2)) erros.push('USUARIO1 e USUARIO2 precisam ser diferentes.');
+if (temBanco && !(URL.canParse(enderecoBanco) && new URL(enderecoBanco).password)) erros.push('DATABASE_URL está incompleta: copie no Neon a linha inteira que começa com postgresql://, com a senha visível.');
 if (erros.length) {
   console.error('CONFIGURAÇÃO INCOMPLETA:\n- ' + erros.join('\n- '));
   // Mostra o que falta no próprio link (nunca os valores) em vez de derrubar o servidor.
@@ -33,7 +39,7 @@ const DIA = 864e5, MAX_MSGS = 500, JANELA = 6e5, MAX_FALHAS = 30;
 const sessions = new Map(); // token -> { id, exp }
 const streams = new Set();  // { id, token, res }
 let messages = [], seq = 0, falhas = [];
-const fotos = new Map(); // id -> Buffer (JPEG), só na memória
+const fotos = new Map(); // id -> Buffer (JPEG), ou null se ainda está só no banco
 const MAX_FOTO = 3e6, MAX_FOTOS = 40; // no máximo ~120 MB
 
 const page = fs.readFileSync(path.join(__dirname, 'index.html'));
@@ -50,6 +56,32 @@ const vapid = {
   publicKey: ec.getPublicKey().toString('base64url'), privateKey: segredo.subarray(0, 32).toString('base64url'),
 };
 const PUSH_OK = /^(web\.push\.apple\.com|[a-z0-9-]+\.push\.apple\.com|fcm\.googleapis\.com|updates\.push\.services\.mozilla\.com|[a-z0-9-]+\.notify\.windows\.com)$/;
+// Mensagens guardadas por 24 horas
+const banco = enderecoBanco ? require('./banco')(enderecoBanco, Buffer.from(crypto.hkdfSync('sha256', segredo, '', 'chat-privado-banco-v1', 32))) : null;
+const falhaBanco = e => console.error('Falha no banco de dados:', e.code || e.message);
+let pronto = !banco;
+async function carregar() {
+  try {
+    const r = await banco.abrir(DIA);
+    messages = r.mensagens.slice(-MAX_MSGS); seq = messages.length;
+    for (const id of r.fotos.slice(-MAX_FOTOS)) fotos.set(id, null);
+    pronto = true;
+    console.log('Banco de dados conectado');
+  } catch (e) { falhaBanco(e); setTimeout(carregar, 10000); }
+}
+const primeira = banco ? carregar() : null;
+function esquecer(ids) {
+  for (const id of ids) fotos.delete(id);
+  if (banco && ids.length) banco.apagar(ids).catch(falhaBanco);
+}
+function vencer() {
+  const limite = Date.now() - DIA, velhas = messages.filter(m => m.hora < limite);
+  if (!velhas.length) return;
+  messages = messages.filter(m => m.hora >= limite);
+  esquecer(velhas.flatMap(m => m.foto ? [m.id, m.foto] : [m.id]));
+  for (const s of streams) send(s, 'historico', messages.map(m => view(m, s.id)));
+}
+setInterval(vencer, 60000).unref();
 let aparelhos = []; // { id, sub, t, fora } — 'fora' impede que um selo antigo reative quem saiu
 
 function subValida(x) {
@@ -126,8 +158,10 @@ async function body(req) {
   return v && typeof v === 'object' ? v : {};
 }
 function publicar(m) {
+  m.id = crypto.randomBytes(16).toString('hex');
   messages.push(m);
-  if (messages.length > MAX_MSGS) fotos.delete(messages.shift().foto);
+  if (banco) banco.gravar(m.id, Buffer.from(JSON.stringify(m)), false, m.hora).catch(falhaBanco);
+  if (messages.length > MAX_MSGS) { const v = messages.shift(); esquecer(v.foto ? [v.id, v.foto] : [v.id]); }
   for (const s of streams) send(s, 'mensagem', view(m, s.id));
   const outro = 3 - m.de;
   if (!online(outro)) avisar(aparelhos.filter(a => a.id === outro), 'Nova mensagem'); // nunca inclui o conteúdo
@@ -141,6 +175,13 @@ async function handle(req, res) {
   res.setHeader('Content-Security-Policy', "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; connect-src 'self'; img-src 'self' blob:; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'");
   const url = req.url.split('?')[0];
 
+  if (!pronto) {
+    await primeira;
+    if (!pronto) {
+      res.writeHead(url === '/' ? 200 : 503, { 'Content-Type': 'text/html; charset=utf-8' });
+      return res.end('<!DOCTYPE html><html lang="pt-BR"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="refresh" content="10"><title>Conectando</title><body style="font:18px/1.5 system-ui,sans-serif;max-width:32em;margin:40px auto;padding:0 20px"><h1 style="font-size:24px">Conectando ao banco de dados</h1><p>Esta página tenta de novo sozinha. Se continuar assim por mais de 1 minuto, confira a DATABASE_URL em Environment, no Render.</p></body></html>');
+    }
+  }
   if (req.method === 'GET' && url === '/') {
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' }); return res.end(page);
   }
@@ -189,12 +230,15 @@ async function handle(req, res) {
     if (b.length < 4 || b[0] !== 0xff || b[1] !== 0xd8 || b[2] !== 0xff) return json(res, 400, { erro: 'Este arquivo não é uma foto válida.' });
     const foto = crypto.randomBytes(16).toString('hex');
     fotos.set(foto, b);
-    if (fotos.size > MAX_FOTOS) fotos.delete(fotos.keys().next().value);
+    if (banco) banco.gravar(foto, b, true, Date.now()).catch(falhaBanco);
+    if (fotos.size > MAX_FOTOS) esquecer([fotos.keys().next().value]);
     publicar({ n: ++seq, de: me.id, texto: '', foto, hora: Date.now() });
     return json(res, 200, { ok: true });
   }
   if (req.method === 'GET' && url.startsWith('/foto/')) {
-    const b = fotos.get(url.slice(6));
+    const id = url.slice(6);
+    let b = fotos.get(id);
+    if (b === null) { b = await banco.foto(id); if (b && fotos.has(id)) fotos.set(id, b); }
     if (!b) return json(res, 404, { erro: 'Foto não disponível.' });
     res.writeHead(200, { 'Content-Type': 'image/jpeg', 'Content-Length': b.length });
     return res.end(b);
@@ -222,7 +266,9 @@ async function handle(req, res) {
   }
   if (req.method === 'POST' && url === '/apagar') {
     messages = []; fotos.clear();
+    const apagado = banco ? await banco.limpar().then(() => true, e => { falhaBanco(e); return false; }) : true;
     for (const s of streams) send(s, 'historico', []);
+    if (!apagado) return json(res, 503, { erro: 'Não consegui apagar a cópia guardada. Toque em Apagar tudo de novo.' });
     return json(res, 200, { ok: true });
   }
   if (req.method === 'POST' && url === '/sair') {

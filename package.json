@@ -1,1 +1,1 @@
-{"name":"chat-privado","version":"1.0.0","private":true,"scripts":{"start":"node server.js"},"engines":{"node":">=18"},"dependencies":{"web-push":"3.6.7"}}
+{"name":"chat-privado","version":"1.0.0","private":true,"scripts":{"start":"node server.js"},"engines":{"node":">=18"},"dependencies":{"pg":"8.23.1","web-push":"3.6.7"}}
