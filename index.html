@@ -2,6 +2,9 @@
 <html lang="pt-BR"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,interactive-widget=resizes-content">
 <title>Conversa</title>
+<link rel="manifest" href="/manifest.webmanifest"><link rel="apple-touch-icon" href="/icone-180.png"><link rel="icon" href="/icone-180.png">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Conversa">
+<meta name="theme-color" content="#f3f5f4" media="(prefers-color-scheme:light)"><meta name="theme-color" content="#111715" media="(prefers-color-scheme:dark)">
 <style>
 :root{color-scheme:light dark;--bg:#f3f5f4;--card:#fff;--tx:#17211d;--mut:#5c6b65;--ln:#d5ddd9;--ac:#17694d;--on:#fff;--er:#b3261e}
 @media(prefers-color-scheme:dark){:root{--bg:#111715;--card:#1c2421;--tx:#e8eeeb;--mut:#9babA4;--ln:#33403b;--ac:#1f7d5d;--er:#ff9b93}}
@@ -24,6 +27,11 @@ header{display:flex;gap:8px;align-items:center;padding:10px 14px;border-bottom:1
 .m.eu{align-self:flex-end;background:var(--ac);border-color:var(--ac);color:var(--on)}
 .m time{display:block;font-size:12px;text-align:right;opacity:.85}
 .m img{display:block;max-width:100%;max-height:320px;min-width:120px;min-height:80px;border-radius:8px;margin:2px 0 4px}
+#av{display:flex;gap:10px;align-items:center;padding:10px 14px;border-bottom:1px solid var(--ln);background:var(--card);font-size:14px}
+#av p{flex:1;margin:0}#av button{font-size:14px;padding:6px 12px}
+dialog{border:0;padding:0;background:none;max-width:100vw;max-height:100dvh}dialog::backdrop{background:#000d}
+dialog img{display:block;max-width:96vw;max-height:80dvh;margin:auto}dialog button{display:block;margin:14px auto;background:var(--card)}
+.m .ab{display:block;border:0;padding:0;min-height:0;width:100%}
 #ft{padding:10px 12px}
 #vz{margin:auto;color:var(--mut);text-align:center}
 #chat .er{padding:0 14px}
@@ -35,25 +43,30 @@ textarea{resize:none;max-height:140px;min-height:46px}
 <label>Senha<input id="s" type="password" autocomplete="current-password" required></label>
 <button class="p">Entrar</button><p class="er" id="el" role="alert"></p></form></main>
 <main id="chat" hidden><header><span id="st" role="status"></span><button id="ap">Apagar tudo</button><button id="sa">Sair</button></header>
+<div id="av" hidden><p id="at"></p><button class="p" id="an">Ativar</button><button id="af">Agora não</button></div>
 <div id="ms" aria-live="polite"></div><p class="er" id="ec" role="alert"></p>
 <form id="env"><input id="fi" type="file" accept="image/*" hidden><button type="button" id="ft">Foto</button><textarea id="t" rows="1" maxlength="4000" placeholder="Mensagem" aria-label="Mensagem"></textarea><button class="p">Enviar</button></form></main>
+<dialog id="vf"><img id="vi" alt="Foto ampliada"><button id="vx">Fechar</button></dialog>
 <script>
 const $=i=>document.getElementById(i);let es;
+const vis=()=>document.visibilityState==='visible';
 async function post(u,b={}){let r;const f=b instanceof Blob;try{r=await fetch(u,{method:'POST',headers:{'Content-Type':f?'image/jpeg':'application/json'},body:f?b:JSON.stringify(b)})}catch{throw Error('Sem conexão. Tente de novo.')}
- if(!r.ok){const d=await r.json().catch(()=>({}));if(r.status===401&&u!=='/entrar')login(d.erro);throw Error(d.erro||'Algo deu errado. Tente de novo.')}}
+ if(!r.ok){const d=await r.json().catch(()=>({}));if(r.status===401&&u!=='/entrar')login(d.erro);throw Error(d.erro||'Algo deu errado. Tente de novo.')}return r.json()}
 function login(msg=''){es&&es.close();es=null;$('ms').replaceChildren();$('chat').hidden=true;$('login').hidden=false;$('el').textContent=msg}
 function vazio(){const p=document.createElement('p');p.id='vz';p.textContent='Nenhuma mensagem ainda.';$('ms').replaceChildren(p)}
 function add(m){$('vz')?.remove();const d=document.createElement('div');d.className='m'+(m.minha?' eu':'');d.textContent=m.texto;
- if(m.foto){const a=document.createElement('a'),i=document.createElement('img');a.href=i.src='/foto/'+m.foto;a.target='_blank';a.rel='noopener';i.alt='Foto';
+ if(m.foto){const a=document.createElement('button'),i=document.createElement('img');a.type='button';a.className='ab';a.setAttribute('aria-label','Ampliar foto');i.src='/foto/'+m.foto;i.alt='Foto';a.onclick=()=>{$('vi').src=i.src;$('vf').showModal()};
   i.onload=()=>{const b=$('ms');if(b.scrollHeight-b.scrollTop-b.clientHeight<450)b.scrollTop=b.scrollHeight};i.onerror=()=>a.replaceWith('Foto não disponível mais');a.append(i);d.append(a)}
  const h=document.createElement('time');h.textContent=new Date(m.hora).toLocaleTimeString('pt-BR',{hour:'2-digit',minute:'2-digit'});d.append(h);
  const b=$('ms'),fim=b.scrollHeight-b.scrollTop-b.clientHeight<120;b.append(d);if(fim||m.minha)b.scrollTop=b.scrollHeight}
 function abrir(){es&&es.close();const e=es=new EventSource('/eventos');
- e.addEventListener('historico',v=>{$('login').hidden=true;$('chat').hidden=false;vazio();JSON.parse(v.data).forEach(add);$('ms').scrollTop=$('ms').scrollHeight});
+ e.addEventListener('historico',v=>{const novo=$('chat').hidden;$('login').hidden=true;$('chat').hidden=false;if(novo)avisos();vazio();JSON.parse(v.data).forEach(add);$('ms').scrollTop=$('ms').scrollHeight});
+ e.addEventListener('conexao',v=>cx=JSON.parse(v.data));
+ e.addEventListener('selo',v=>guardar(JSON.parse(v.data)));
  e.addEventListener('mensagem',v=>add(JSON.parse(v.data)));
  e.addEventListener('presenca',v=>$('st').textContent=JSON.parse(v.data).online?'A outra pessoa está online':'A outra pessoa está offline');
  e.onerror=()=>{if(es!==e)return;if(e.readyState===2){if($('chat').hidden)login();else{$('st').textContent='Reconectando…';checar()}}else $('st').textContent='Reconectando…'}}
-async function checar(){try{const c=new AbortController(),r=await fetch('/eventos',{signal:c.signal});c.abort();if(r.status===401)return login('Entre novamente.')}catch{}setTimeout(()=>{if(!$('chat').hidden)abrir()},3000)}
+async function checar(){try{const c=new AbortController(),r=await fetch('/eventos',{signal:c.signal});c.abort();if(r.status===401)return login('Entre novamente.')}catch{}setTimeout(()=>{if(!$('chat').hidden&&vis())abrir()},3000)}
 $('fl').onsubmit=async e=>{e.preventDefault();$('el').textContent='';try{await post('/entrar',{usuario:$('u').value,senha:$('s').value});$('s').value='';abrir()}catch(x){$('el').textContent=x.message}};
 let env=false;$('env').onsubmit=async e=>{e.preventDefault();const v=$('t').value;if(!v.trim()||env)return;env=true;$('ec').textContent='';
  try{await post('/mensagem',{texto:v});if($('t').value===v)$('t').value='';alt()}catch(x){$('ec').textContent=x.message}finally{env=false}$('t').focus()};
@@ -68,6 +81,41 @@ $('fi').onchange=async()=>{const f=$('fi').files[0];$('fi').value='';if(!f)retur
 function alt(){const t=$('t');t.style.height='auto';t.style.height=t.scrollHeight+2+'px'}$('t').oninput=alt;
 $('t').onkeydown=e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&matchMedia('(pointer:fine)').matches){e.preventDefault();$('env').requestSubmit()}};
 $('ap').onclick=async()=>{if(confirm('Apagar todas as mensagens para as duas pessoas?'))try{await post('/apagar')}catch(x){$('ec').textContent=x.message}};
-$('sa').onclick=async()=>{try{await post('/sair');login()}catch(x){$('ec').textContent=x.message}};
+$('sa').onclick=async()=>{try{await desligar();await post('/sair');login()}catch(x){$('ec').textContent=x.message}};
+$('vx').onclick=()=>$('vf').close();$('vf').onclick=e=>{if(e.target===$('vf'))$('vf').close()};
+$('vf').onclose=()=>$('vi').removeAttribute('src');
+
+// Em segundo plano o app se desconecta, e o servidor passa a mandar notificações.
+let cx;
+document.addEventListener('visibilitychange',()=>{
+ if(vis()){if(!$('chat').hidden&&!es)abrir()}
+ else if(es){es.close();es=null;fetch('/fechar',{method:'POST',keepalive:true,headers:{'Content-Type':'application/json'},body:JSON.stringify({cx})}).catch(()=>{})}});
+
+const guardar=s=>{try{localStorage.setItem('selo',s)}catch{}},ler=k=>{try{return localStorage.getItem(k)}catch{return null}};
+const iOS=/iPhone|iPad|iPod/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
+const app=navigator.standalone===true||matchMedia('(display-mode:standalone)').matches;
+const temPush='serviceWorker'in navigator&&'PushManager'in window&&'Notification'in window;
+const sw=temPush?navigator.serviceWorker.register('/sw.js').then(()=>navigator.serviceWorker.ready):null;
+if(sw)sw.catch(()=>{});
+let chave;
+function faixa(t,ativar){$('at').textContent=t;$('an').hidden=!ativar;$('av').hidden=false}
+async function inscrever(teste){const r=await sw,k=Uint8Array.from(atob(chave.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));
+ let s=await r.pushManager.getSubscription();
+ const a=s&&s.options.applicationServerKey&&new Uint8Array(s.options.applicationServerKey);
+ if(a&&(a.length!==k.length||a.some((v,i)=>v!==k[i]))){await s.unsubscribe();s=null}
+ s=s||await r.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:k});
+ guardar((await post('/push',{sub:s.toJSON(),teste})).selo)}
+async function avisos(){$('av').hidden=true;try{const d=await post('/push',{selo:ler('selo')||undefined});chave=d.chave;guardar(d.selo);
+ if(temPush&&Notification.permission==='granted')return await inscrever(false);
+ if(ler('avnao'))return;
+ if(iOS&&!app)return faixa('Para instalar e receber notificações: toque em Compartilhar e depois em "Adicionar à Tela de Início".');
+ if(!temPush)return;
+ if(Notification.permission==='denied')faixa('As notificações estão bloqueadas. Libere em Ajustes → Notificações → Conversa.');
+ else faixa('Receba um aviso quando chegar mensagem.',true)}catch(x){if(!$('chat').hidden&&temPush&&Notification.permission==='granted')faixa('As notificações não foram ativadas neste aparelho.',true)}}
+$('an').onclick=async()=>{$('an').disabled=true;try{const p=await Notification.requestPermission();
+ if(p!=='granted')return faixa('As notificações estão bloqueadas. Libere em Ajustes → Notificações → Conversa.');
+ await inscrever(true);$('av').hidden=true}catch{faixa('Não consegui ativar as notificações. Tente de novo.',true)}finally{$('an').disabled=false}};
+$('af').onclick=()=>{$('av').hidden=true;try{localStorage.setItem('avnao','1')}catch{}};
+async function desligar(){if(!temPush||Notification.permission!=='granted')return;try{const s=await(await sw).pushManager.getSubscription();if(s){await post('/push',{sub:s.toJSON(),sair:true});await s.unsubscribe()}}catch{}}
 abrir();
 </script></body></html>

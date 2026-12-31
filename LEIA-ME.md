@@ -15,7 +15,16 @@ Use sempre o endereço `https://`.
 
 Depois abra http://localhost:3000
 
+## Instalar no iPhone e receber notificações (iOS 16.4 ou mais novo)
+1. Abra o link no Safari, toque em Compartilhar e em "Adicionar à Tela de Início".
+2. Abra pelo ícone, entre e toque em **Ativar**.
+3. Façam isso nos dois aparelhos com o chat no ar ao mesmo tempo.
+
+Trocar as senhas desativa os avisos até cada pessoa abrir o app de novo.
+Opcional: a variável `CHAVE_NOTIFICACOES` (texto longo e aleatório) separa as chaves dos avisos das senhas.
+
 ## Privacidade
+- A notificação diz só "Nova mensagem", sem o conteúdo. Ela passa pelos servidores da Apple.
 - Não pede nome, e-mail ou telefone, e o código não registra IP.
 - Mensagens ficam só na memória (últimas 500). Reiniciar o servidor apaga tudo.
 - Fotos também ficam só na memória (últimas 40) e são enviadas sem localização nem outros dados escondidos.
